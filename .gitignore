@@ -1,0 +1,13 @@
+# Swift build output
+.build/
+build/
+DerivedData/
+*.app
+*.o
+Package.resolved
+
+# macOS
+.DS_Store
+
+# Local Claude Code settings
+.claude/settings.local.json
