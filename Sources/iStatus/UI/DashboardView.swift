@@ -440,17 +440,28 @@ private struct ThermalsTab: View {
         Card(title: "Fan speed", symbol: "fan",
              accessory: monitor.fans.isEmpty ? "Not available" : "\(monitor.fans.count)") {
             VStack(alignment: .leading, spacing: 6) {
-                Picker("Fan speed", selection: Binding(
-                    get: { fanControl.selected },
-                    set: { fanControl.select($0) }
-                )) {
+                HStack(spacing: 2) {
                     ForEach(FanPreset.allCases) { preset in
-                        Text(preset.label).tag(preset)
+                        Button {
+                            fanControl.select(preset)
+                        } label: {
+                            Text(preset.label)
+                                .font(.system(size: 10, weight: .medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                        .fill(fanControl.selected == preset ? Color.accentColor.opacity(0.18) : .clear)
+                                )
+                                .foregroundStyle(fanControl.selected == preset ? Color.accentColor : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(monitor.fans.isEmpty || (fanControl.isWorking && fanControl.selected == .automatic))
+                .padding(2)
+                .background(Theme.track, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .allowsHitTesting(!monitor.fans.isEmpty && !(fanControl.isWorking && fanControl.selected == .automatic))
+                .opacity(monitor.fans.isEmpty ? 0.5 : 1)
 
                 HStack(spacing: 5) {
                     if fanControl.isWorking {

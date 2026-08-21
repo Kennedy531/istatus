@@ -235,8 +235,13 @@ enum FanControlWorker {
         let directoryURL = commandURL.deletingLastPathComponent()
         let statusURL = directoryURL.appendingPathComponent("status")
 
+        // /tmp is a symlink to /private/tmp, and standardizedFileURL drops the
+        // /private prefix whenever the path resolves to a file that exists — as
+        // the command file always does by the time the worker starts. Accept
+        // either spelling; both name the same directory.
+        let parentPath = directoryURL.deletingLastPathComponent().path
         guard commandURL.lastPathComponent == "command",
-              directoryURL.deletingLastPathComponent().path == "/private/tmp",
+              parentPath == "/private/tmp" || parentPath == "/tmp",
               directoryURL.lastPathComponent.hasPrefix("iStatus-fan-"),
               parentPID > 1 else { return 2 }
         guard geteuid() == 0 else {
