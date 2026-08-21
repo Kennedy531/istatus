@@ -373,6 +373,7 @@ private struct OverviewTab: View {
 private struct ThermalsTab: View {
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var preferences: Preferences
+    @ObservedObject private var fanControl = FanControl.shared
 
     private var unit: TemperatureUnit { preferences.temperatureUnit }
 
@@ -384,7 +385,7 @@ private struct ThermalsTab: View {
             }
         }
 
-        if !monitor.fans.isEmpty { fansCard }
+        fansCard
         summaryCard
 
         ForEach(SensorGroup.allCases, id: \.self) { group in
@@ -436,7 +437,49 @@ private struct ThermalsTab: View {
     }
 
     private var fansCard: some View {
-        Card(title: "Fans", symbol: "fan", accessory: "\(monitor.fans.count)") {
+        Card(title: "Fan speed", symbol: "fan",
+             accessory: monitor.fans.isEmpty ? "Not available" : "\(monitor.fans.count)") {
+            VStack(alignment: .leading, spacing: 6) {
+                Picker("Fan speed", selection: Binding(
+                    get: { fanControl.selected },
+                    set: { fanControl.select($0) }
+                )) {
+                    ForEach(FanPreset.allCases) { preset in
+                        Text(preset.label).tag(preset)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(monitor.fans.isEmpty || (fanControl.isWorking && fanControl.selected == .automatic))
+
+                HStack(spacing: 5) {
+                    if fanControl.isWorking {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: monitor.fans.isEmpty ? "fan.slash" :
+                                (fanControl.errorMessage == nil ? "shield.checkered" : "exclamationmark.triangle.fill"))
+                            .font(.system(size: 9))
+                            .foregroundStyle(fanControl.errorMessage == nil || monitor.fans.isEmpty ? Color.secondary : Color.orange)
+                    }
+                    Text(monitor.fans.isEmpty ? "No controllable fan reported on this Mac" :
+                            (fanControl.errorMessage ?? fanControl.message))
+                        .font(.system(size: 9))
+                        .foregroundStyle(fanControl.errorMessage == nil || monitor.fans.isEmpty ? Color.secondary : Color.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if !monitor.fans.isEmpty {
+                    Text("Manual presets use each fan’s hardware range and require administrator approval.")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            if !monitor.fans.isEmpty {
+                Divider().padding(.vertical, 1)
+            }
+
             ForEach(monitor.fans) { fan in
                 VStack(spacing: 4) {
                     HStack {

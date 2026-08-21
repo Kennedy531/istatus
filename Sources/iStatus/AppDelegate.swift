@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updateStatusItem()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        FanControl.shared.shutdown()
+    }
+
     // MARK: - Status item
 
     private func setUpStatusItem() {

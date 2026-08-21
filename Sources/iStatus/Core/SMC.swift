@@ -1,11 +1,11 @@
 import Foundation
 import IOKit
 
-/// Minimal read-only client for Apple's System Management Controller.
+/// Minimal client for Apple's System Management Controller.
 ///
 /// The SMC is the authoritative source for fan RPM, power rails and the
-/// per-core die sensors on Apple silicon. It is read-only here on purpose:
-/// nothing in this app ever writes a key.
+/// per-core die sensors on Apple silicon. The regular app process only reads;
+/// writes are used exclusively by the root fan-control worker.
 final class SMC {
     static let shared = SMC()
 
@@ -43,6 +43,7 @@ final class SMC {
 
     private enum Selector: UInt8 {
         case readKey = 5
+        case writeKey = 6
         case keyFromIndex = 8
         case keyInfo = 9
     }
@@ -97,6 +98,27 @@ final class SMC {
             for i in 0..<min(32, Int(keyInfo.dataSize)) { raw[i] = buf[i] }
         }
         return Self.decode(raw, type: Self.string(from: keyInfo.dataType))
+    }
+
+    /// Writes a numeric SMC key using the type reported by the controller.
+    /// Fan keys reject this from the normal app process; callers must run as
+    /// root and should always arrange to restore automatic control on exit.
+    func write(_ key: String, value: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let keyInfo = info(for: key),
+              let raw = Self.encode(value, type: Self.string(from: keyInfo.dataType),
+                                    size: Int(keyInfo.dataSize)) else { return false }
+
+        var input = KeyData(); var output = KeyData()
+        input.key = Self.fourCC(key)
+        input.keyInfo = keyInfo
+        input.data8 = Selector.writeKey.rawValue
+        withUnsafeMutableBytes(of: &input.bytes) { destination in
+            raw.withUnsafeBytes { source in
+                destination.copyBytes(from: source.prefix(min(destination.count, source.count)))
+            }
+        }
+        return call(&input, &output)
     }
 
     /// Every key name the controller exposes. Used by the sensor discovery pass.
@@ -165,6 +187,43 @@ final class SMC {
         default:
             return nil
         }
+    }
+
+    private static func encode(_ value: Double, type: String, size: Int) -> [UInt8]? {
+        guard value.isFinite, size > 0, size <= 32 else { return nil }
+        var bytes = [UInt8](repeating: 0, count: size)
+
+        switch type {
+        case "flt ":
+            guard size >= MemoryLayout<Float>.size else { return nil }
+            var encoded = Float(value)
+            withUnsafeBytes(of: &encoded) { source in
+                bytes.replaceSubrange(0..<MemoryLayout<Float>.size,
+                                      with: source.prefix(MemoryLayout<Float>.size))
+            }
+        case "fpe2":
+            guard size >= 2 else { return nil }
+            let encoded = UInt16(clamping: Int(value.rounded() * 4))
+            bytes[0] = UInt8(encoded >> 8)
+            bytes[1] = UInt8(encoded & 0xff)
+        case "ui8 ", "ui8", "flag":
+            bytes[0] = UInt8(clamping: Int(value.rounded()))
+        case "ui16":
+            guard size >= 2 else { return nil }
+            let encoded = UInt16(clamping: Int(value.rounded()))
+            bytes[0] = UInt8(encoded >> 8)
+            bytes[1] = UInt8(encoded & 0xff)
+        case "ui32":
+            guard size >= 4 else { return nil }
+            let encoded = UInt32(clamping: Int(value.rounded()))
+            bytes[0] = UInt8(encoded >> 24)
+            bytes[1] = UInt8(encoded >> 16 & 0xff)
+            bytes[2] = UInt8(encoded >> 8 & 0xff)
+            bytes[3] = UInt8(encoded & 0xff)
+        default:
+            return nil
+        }
+        return bytes
     }
 
     /// SMC integers arrive big-endian on both Intel and Apple silicon.

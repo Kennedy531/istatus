@@ -5,8 +5,9 @@ and clicking it opens a panel with detailed CPU, GPU, thermal, memory, power,
 storage and network information.
 
 Native Swift and SwiftUI. No kernel extension, no helper daemon, no network
-access, and it never writes to hardware — every reading is pulled read-only
-from the SMC and IOKit.
+access. Every reading is pulled read-only from the SMC and IOKit. The one thing
+it ever writes to hardware is fan speed, only when you ask for it, and only
+from a separate privileged process — see [Fan control](#fan-control).
 
 ## Build and install
 
@@ -41,9 +42,10 @@ The dashboard has four tabs:
   temperature; GPU load and memory; the memory breakdown (app / wired /
   compressed / cached) with pressure and swap; battery charge, health, cycle
   count and power flow; disk capacity and I/O; network rates and totals.
-- **Thermals** — fan speeds against their own min/max range, a summary of CPU,
-  GPU, storage and battery temperatures, then every discovered sensor grouped
-  by subsystem, plus power draw, voltage and current rails.
+- **Thermals** — fan speeds against their own min/max range with a manual
+  speed control, a summary of CPU, GPU, storage and battery temperatures, then
+  every discovered sensor grouped by subsystem, plus power draw, voltage and
+  current rails.
 - **Processes** — top processes by CPU and by resident memory.
 - **System** — machine identity, core counts, uptime and which sensor sources
   are live.
@@ -51,6 +53,41 @@ The dashboard has four tabs:
 Settings (gear icon, or right-click → Settings) control which readouts appear
 in the menu bar, the refresh interval, Celsius or Fahrenheit, whether to list
 every sensor or just the hottest few, and launch at login.
+
+## Fan control
+
+The Thermals tab has a fan speed selector above the fan readouts: **Automatic**,
+**50%**, **75%** and **Max**. Automatic is the default and means what it always
+meant — macOS decides.
+
+Picking a manual preset asks for administrator approval, then holds every fan at
+that fraction of its own reported range. The presets are relative, not fixed
+RPMs: 50% on a fan that reports a 1,200–4,600 RPM range is about 2,900 RPM.
+
+This is the only place the app writes to hardware, and it is deliberately fenced
+in:
+
+- **The menu bar app never gains privileges.** Selecting a manual preset
+  launches a small worker (the same binary, re-run with `--fan-control-worker`)
+  through the standard macOS administrator prompt. Every SMC write happens in
+  that root process; the app process only reads, as it always has.
+- **Automatic control is always given back.** The worker returns every fan it
+  touched to automatic mode before exiting: when you pick Automatic, when the
+  app quits, when approval is cancelled, and on any error. It also watches the
+  app's process ID, so it restores and exits even if iStatus is force-quit or
+  crashes.
+- **A temperature fail-safe outranks the preset.** If any sensor hits 90 °C the
+  worker runs the fans at maximum no matter what is selected, and returns to
+  your preset once things drop back under 85 °C. The dashboard says so while
+  that is happening.
+- **Manual presets start at 50%** of a fan's range. A preset can still be slower
+  than what macOS would have chosen under sustained load — that is what the
+  fail-safe is there for.
+
+Not every Mac cooperates. On some machines macOS keeps the fans under system
+control and refuses to hand them over; when that happens the preset resets to
+Automatic and the dashboard shows the reason rather than failing silently. Macs
+with no controllable fan (most Apple silicon MacBook Airs) report that too.
 
 ## Diagnostics
 
@@ -97,8 +134,8 @@ A few notes on interpretation:
 - **Fans stopping completely is normal** on Apple silicon laptops; that shows
   as "Off" rather than 0 RPM.
 - Per-die CPU and GPU *wattage* is not shown. That needs `powermetrics`, which
-  requires root, and this app deliberately runs unprivileged. Total system draw
-  is shown instead, from the SMC's `PSTR` rail.
+  requires root, and the monitoring side of this app deliberately runs
+  unprivileged. Total system draw is shown instead, from the SMC's `PSTR` rail.
 
 ## Cost
 
@@ -116,8 +153,10 @@ Sources/iStatus/
   SystemMonitor.swift     owns every monitor, publishes one snapshot per tick
   Preferences.swift       settings, persisted to UserDefaults
   SelfTest.swift          diagnostic report and offscreen rendering
+  FanControl.swift        fan speed presets and the privileged fan worker
   Core/
-    SMC.swift             read-only System Management Controller client
+    SMC.swift             System Management Controller client; the app only
+                          reads, the fan worker is the sole writer
     HIDSensors.swift      IOHIDEventSystem temperature fallback
     SensorRegistry.swift  sensor discovery, naming and grouping
     Formatting.swift      byte, rate, temperature and duration formatting
