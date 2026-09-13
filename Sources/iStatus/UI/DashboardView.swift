@@ -454,6 +454,10 @@ private struct ThermalsTab: View {
                                         .fill(fanControl.selected == preset ? Color.accentColor.opacity(0.18) : .clear)
                                 )
                                 .foregroundStyle(fanControl.selected == preset ? Color.accentColor : Color.secondary)
+                                // A plain button only hit-tests what it draws, and the
+                                // unselected fill is clear — without this only the glyphs
+                                // of the label respond to clicks.
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }

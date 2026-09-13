@@ -125,7 +125,10 @@ final class FanControl: ObservableObject {
                 self.workerProcess = nil
                 if finished.terminationStatus != 0, self.selected != .automatic {
                     let cancelled = detail?.localizedCaseInsensitiveContains("cancel") == true
-                    self.fail(cancelled ? "Administrator approval was cancelled." : (detail ?? "Fan control could not start."))
+                    // The worker's own reason beats osascript's "The command
+                    // exited with a non-zero status."
+                    self.fail(cancelled ? "Administrator approval was cancelled." :
+                                (self.workerErrorStatus() ?? detail ?? "Fan control could not start."))
                 } else if self.selected == .automatic {
                     self.finishAutomatic()
                 }
@@ -179,6 +182,14 @@ final class FanControl: ObservableObject {
         } else if line.hasPrefix("error:") {
             fail(String(line.dropFirst("error:".count)))
         }
+    }
+
+    private func workerErrorStatus() -> String? {
+        guard let statusURL,
+              let line = try? String(contentsOf: statusURL, encoding: .utf8)
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              line.hasPrefix("error:") else { return nil }
+        return String(line.dropFirst("error:".count))
     }
 
     private func finishAutomatic() {
@@ -255,9 +266,12 @@ enum FanControlWorker {
             return 3
         }
 
+        // An error line has to outlive the exit. Overwriting it with "automatic"
+        // left the UI with nothing but osascript's generic non-zero status.
+        var failed = false
         defer {
             hardware.restoreAutomatic()
-            writeStatus("automatic", to: statusURL)
+            if !failed { writeStatus("automatic", to: statusURL) }
         }
 
         var activeFraction: Double?
@@ -279,6 +293,7 @@ enum FanControlWorker {
                         lastApplied = Date()
                         writeStatus(failSafe ? "failsafe:maximum" : "ready:\(fraction)", to: statusURL)
                     } catch {
+                        failed = true
                         writeStatus("error:\(error.localizedDescription)", to: statusURL)
                         return 4
                     }
@@ -375,8 +390,17 @@ private final class FanHardwareController {
         if Int(smc.read(key) ?? -1) == 1 { return }
         if smc.write(key, value: 1) {
             touched = true
-            usleep(50_000)
-            if Int(smc.read(key) ?? -1) == 1 { return }
+            // The SMC acknowledges the write at once but applies the mode on its
+            // next control cycle: on an M1 Pro it still reads 0 after 100 ms and
+            // 1 about a second later. Reading back immediately mistook every
+            // successful write for a refusal.
+            if waitForManualMode(key, timeout: 2.5) { return }
+        }
+
+        // Later machines keep the fans under thermalmonitord until Ftst is set.
+        // Machines without the key have no further way to release them.
+        guard smc.read("Ftst") != nil else {
+            throw FanControlError("macOS kept this fan under system control.")
         }
 
         // Sleep/wake can clear Ftst while this worker remains alive, so probe
@@ -390,15 +414,24 @@ private final class FanHardwareController {
             usleep(3_000_000)
         }
 
-        for _ in 0..<60 {
+        for _ in 0..<12 {
             if smc.write(key, value: 1) {
                 touched = true
-                usleep(50_000)
-                if Int(smc.read(key) ?? -1) == 1 { return }
+                if waitForManualMode(key, timeout: 0.5) { return }
+            } else {
+                usleep(500_000)
             }
-            usleep(50_000)
         }
         throw FanControlError("macOS kept this fan under system control.")
+    }
+
+    private func waitForManualMode(_ key: String, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if Int(smc.read(key) ?? -1) == 1 { return true }
+            usleep(50_000)
+        } while Date() < deadline
+        return false
     }
 
     private func enableIntelManualMode() throws {
