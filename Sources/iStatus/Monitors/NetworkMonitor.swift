@@ -16,12 +16,14 @@ struct NetworkUsage {
 
 /// Throughput on the primary interface, from the kernel's interface counters.
 final class NetworkMonitor {
+    private var previousInterface: String?
     private var previousIn: UInt64 = 0
     private var previousOut: UInt64 = 0
     private var previousTime: CFAbsoluteTime = 0
     private var baselineIn: UInt64 = 0
     private var baselineOut: UInt64 = 0
-    private var hasBaseline = false
+    private var sessionInBefore: UInt64 = 0
+    private var sessionOutBefore: UInt64 = 0
 
     func sample() -> NetworkUsage {
         var usage = NetworkUsage()
@@ -34,18 +36,9 @@ final class NetworkMonitor {
         guard getifaddrs(&head) == 0, let first = head else { return usage }
         defer { freeifaddrs(head) }
 
-        var bytesIn: UInt64 = 0
-        var bytesOut: UInt64 = 0
-
         for pointer in sequence(first: first, next: { $0.pointee.ifa_next }) {
             let name = String(cString: pointer.pointee.ifa_name)
             let family = pointer.pointee.ifa_addr?.pointee.sa_family
-
-            if family == UInt8(AF_LINK), name == primary, let data = pointer.pointee.ifa_data {
-                let stats = data.assumingMemoryBound(to: if_data.self).pointee
-                bytesIn &+= UInt64(stats.ifi_ibytes)
-                bytesOut &+= UInt64(stats.ifi_obytes)
-            }
 
             if family == UInt8(AF_INET), name == primary, usage.localAddress == nil, let address = pointer.pointee.ifa_addr {
                 var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
@@ -55,16 +48,28 @@ final class NetworkMonitor {
             }
         }
 
+        guard let primary, let (bytesIn, bytesOut) = Self.byteCounters(for: primary) else {
+            previousTime = 0
+            return usage
+        }
+
+        // Each interface has its own counters. Moving from Wi-Fi to a VPN would
+        // otherwise look like gigabytes arriving in a single tick, so keep the
+        // session so far and start measuring again from here.
+        if primary != previousInterface {
+            sessionInBefore &+= previousIn &- min(previousIn, baselineIn)
+            sessionOutBefore &+= previousOut &- min(previousOut, baselineOut)
+            baselineIn = bytesIn
+            baselineOut = bytesOut
+            previousTime = 0
+            previousInterface = primary
+        }
+
         usage.totalDownloaded = bytesIn
         usage.totalUploaded = bytesOut
 
-        if !hasBaseline {
-            baselineIn = bytesIn
-            baselineOut = bytesOut
-            hasBaseline = true
-        }
-        usage.sessionDownloaded = bytesIn &- min(bytesIn, baselineIn)
-        usage.sessionUploaded = bytesOut &- min(bytesOut, baselineOut)
+        usage.sessionDownloaded = sessionInBefore &+ (bytesIn &- min(bytesIn, baselineIn))
+        usage.sessionUploaded = sessionOutBefore &+ (bytesOut &- min(bytesOut, baselineOut))
 
         let now = CFAbsoluteTimeGetCurrent()
         if previousTime > 0, now > previousTime, bytesIn >= previousIn, bytesOut >= previousOut {
@@ -77,6 +82,20 @@ final class NetworkMonitor {
         previousTime = now
 
         return usage
+    }
+
+    /// Lifetime byte counters for one interface.
+    ///
+    /// `getifaddrs` has these too, but as 32-bit values that wrap around every
+    /// 4 GB. The interface MIB reports the full 64 bits.
+    private static func byteCounters(for interface: String) -> (received: UInt64, sent: UInt64)? {
+        let index = if_nametoindex(interface)
+        guard index > 0 else { return nil }
+        var name: [Int32] = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, Int32(index), IFDATA_GENERAL]
+        var row = ifmibdata()
+        var size = MemoryLayout<ifmibdata>.size
+        guard sysctl(&name, u_int(name.count), &row, &size, nil, 0) == 0 else { return nil }
+        return (row.ifmd_data.ifi_ibytes, row.ifmd_data.ifi_obytes)
     }
 
     /// The BSD name of the interface carrying the default route.
