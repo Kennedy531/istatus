@@ -9,6 +9,10 @@ access. Every reading is pulled read-only from the SMC and IOKit. The one thing
 it ever writes to hardware is fan speed, only when you ask for it, and only
 from a separate privileged process — see [Fan control](#fan-control).
 
+![Menu bar readouts](docs/menubar.png)
+
+![The dashboard: processor, graphics and memory](docs/dashboard.png)
+
 ## Build and install
 
 ```bash
