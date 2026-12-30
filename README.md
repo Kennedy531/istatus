@@ -1,5 +1,7 @@
 # iStatus
 
+[![Build](https://github.com/Kennedy531/istatus/actions/workflows/build.yml/badge.svg)](https://github.com/Kennedy531/istatus/actions/workflows/build.yml)
+
 A macOS menu bar system monitor. It sits in the top bar showing live readouts,
 and clicking it opens a panel with detailed CPU, GPU, thermal, memory, power,
 storage and network information.
