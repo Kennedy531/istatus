@@ -1,0 +1,21 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the app bundle
+        run: ./build.sh
+      - name: Check the bundle
+        run: |
+          codesign --verify --deep build/iStatus.app
+          plutil -lint build/iStatus.app/Contents/Info.plist
