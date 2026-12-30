@@ -92,19 +92,56 @@ final class SensorRegistry {
 
     // MARK: - Refresh
 
+    /// Reads every discovered sensor. This is one SMC round trip per key, so
+    /// on a machine with a few hundred sensors it is only worth doing while
+    /// the dashboard is actually on screen — see `refresh(keys:includeFans:)`.
     func refresh() {
         let smc = SMC.shared
         for index in sensors.indices {
-            if let value = smc.read(sensors[index].key),
-               Self.isPlausible(value, kind: sensors[index].kind) {
-                sensors[index].value = value
-            }
+            read(index, using: smc)
         }
+        refreshFans(using: smc)
+    }
+
+    /// Reads just `keys`, leaving every other sensor holding its last value.
+    ///
+    /// Used for the menu bar, which needs a handful of readouts rather than
+    /// the whole set. Returns the keys it actually read, so the caller can
+    /// tell whether a given aggregate is fresh this cycle.
+    @discardableResult
+    func refresh(keys: Set<String>, includeFans: Bool) -> Set<String> {
+        guard !keys.isEmpty || includeFans else { return [] }
+        let smc = SMC.shared
+        var read: Set<String> = []
+        for index in sensors.indices where keys.contains(sensors[index].key) {
+            self.read(index, using: smc)
+            read.insert(sensors[index].key)
+        }
+        if includeFans { refreshFans(using: smc) }
+        return read
+    }
+
+    private func read(_ index: Int, using smc: SMC) {
+        if let value = smc.read(sensors[index].key),
+           Self.isPlausible(value, kind: sensors[index].kind) {
+            sensors[index].value = value
+        }
+    }
+
+    private func refreshFans(using smc: SMC) {
         for index in fans.indices {
             fans[index].actual = smc.read("F\(index)Ac") ?? fans[index].actual
             fans[index].target = smc.read("F\(index)Tg") ?? fans[index].target
         }
     }
+
+    /// The keys backing one aggregate, for callers assembling a partial refresh.
+    func keys(group: SensorGroup, kind: SensorKind) -> Set<String> {
+        Set(sensors.lazy.filter { $0.group == group && $0.kind == kind }.map(\.key))
+    }
+
+    /// Whichever rail this Mac reports total system draw on.
+    static let powerRailKeys = ["PSTR", "PDTR", "PPBR"]
 
     // MARK: - Aggregates
 
@@ -123,7 +160,7 @@ final class SensorRegistry {
 
     /// Total system power draw in watts, from whichever rail this Mac reports.
     var systemPower: Double? {
-        for key in ["PSTR", "PDTR", "PPBR"] {
+        for key in Self.powerRailKeys {
             if let sensor = sensor(key: key), sensor.value > 0 { return sensor.value }
         }
         return nil

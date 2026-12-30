@@ -107,6 +107,15 @@ tabs and the menu bar item to PNGs:
 /Applications/iStatus.app/Contents/MacOS/iStatus --selftest ~/Desktop/istatus.png
 ```
 
+Launch at login is normally a checkbox in Settings, but it can also be read and
+set from the command line, which is handy when scripting a fresh install:
+
+```bash
+/Applications/iStatus.app/Contents/MacOS/iStatus --login-item status
+/Applications/iStatus.app/Contents/MacOS/iStatus --login-item on
+/Applications/iStatus.app/Contents/MacOS/iStatus --login-item off
+```
+
 ## How the readings are taken
 
 | Data | Source |
@@ -148,11 +157,18 @@ capacity and the process table — the two expensive samplers — run only while
 the dashboard is open. The default interval is 2 seconds and is configurable
 from 0.5 to 10.
 
+Sampling is tiered by what is actually on screen. While the panel is closed only
+the sensors the menu bar draws are read; opening it switches to the full sweep of
+every discovered sensor plus the disk and process tables. On a machine exposing a
+few hundred SMC keys that difference is roughly 10% of a CPU core versus 1%, so
+the tiering is what makes it reasonable to leave running all day.
+
 ## Layout
 
 ```
 Sources/iStatus/
-  main.swift              entry point; also handles --selftest
+  main.swift              entry point; also handles --selftest, --login-item
+                          and the --fan-control-worker relaunch
   AppDelegate.swift       status item, popover, settings window
   SystemMonitor.swift     owns every monitor, publishes one snapshot per tick
   Preferences.swift       settings, persisted to UserDefaults

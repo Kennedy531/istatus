@@ -66,6 +66,10 @@ final class SystemMonitor: ObservableObject {
     private var timer: Timer?
     private var cancellables = Set<AnyCancellable>()
 
+    /// Which sensors the current menu bar layout needs. Depends only on
+    /// preferences, so it is computed once and dropped when they change.
+    private var cachedMenuBarNeeds: SensorNeeds?
+
     /// Set while the dashboard is on screen; enables the expensive samplers.
     var isDetailVisible = false {
         didSet { if isDetailVisible && !oldValue { refresh() } }
@@ -84,6 +88,7 @@ final class SystemMonitor: ObservableObject {
     }
 
     private func restartTimer() {
+        cachedMenuBarNeeds = nil
         timer?.invalidate()
         let interval = max(0.5, Preferences.shared.refreshInterval)
         let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
@@ -94,6 +99,38 @@ final class SystemMonitor: ObservableObject {
         self.timer = timer
     }
 
+    /// The SMC work one sampling cycle needs, as opposed to everything the
+    /// machine exposes.
+    private struct SensorNeeds {
+        var keys: Set<String> = []
+        var fans = false
+        var cpuTemperature = false
+    }
+
+    /// Only a few menu bar readouts are SMC-backed, and each key costs a
+    /// round trip, so resolve the layout down to the keys it actually draws.
+    private func menuBarNeeds() -> SensorNeeds {
+        if let cached = cachedMenuBarNeeds { return cached }
+        var needs = SensorNeeds()
+        for item in Preferences.shared.menuBarItems {
+            switch item {
+            case .cpuTemperature:
+                needs.keys.formUnion(registry.keys(group: .cpu, kind: .temperature))
+                needs.cpuTemperature = true
+            case .gpuTemperature:
+                needs.keys.formUnion(registry.keys(group: .gpu, kind: .temperature))
+            case .systemPower:
+                needs.keys.formUnion(SensorRegistry.powerRailKeys)
+            case .fanSpeed:
+                needs.fans = true
+            case .cpuUsage, .gpuUsage, .memoryUsage, .networkRates, .batteryLevel:
+                break  // not read from the SMC
+            }
+        }
+        cachedMenuBarNeeds = needs
+        return needs
+    }
+
     func refresh() {
         cpu = cpuMonitor.sample()
         memory = memoryMonitor.sample()
@@ -101,8 +138,19 @@ final class SystemMonitor: ObservableObject {
         network = networkMonitor.sample()
         battery = batteryMonitor.sample()
 
-        registry.refresh()
-        sensors = registry.sensors
+        // The full sweep is one SMC round trip per discovered key — hundreds of
+        // them on recent hardware. While the panel is closed, read only what
+        // the menu bar draws; the rest keep their last value until it opens.
+        let cpuTemperatureIsFresh: Bool
+        if isDetailVisible {
+            registry.refresh()
+            sensors = registry.sensors
+            cpuTemperatureIsFresh = true
+        } else {
+            let needs = menuBarNeeds()
+            registry.refresh(keys: needs.keys, includeFans: needs.fans)
+            cpuTemperatureIsFresh = needs.cpuTemperature
+        }
         fans = registry.fans
         cpuTemperature = registry.temperature(for: .cpu)
         gpuTemperature = registry.temperature(for: .gpu)
@@ -113,7 +161,11 @@ final class SystemMonitor: ObservableObject {
         memoryHistory.append(memory.usedFraction)
         networkDownHistory.append(network.downloadRate)
         networkUpHistory.append(network.uploadRate)
-        if let temperature = cpuTemperature { cpuTemperatureHistory.append(temperature.average) }
+        // Skipped when the reading is a stale copy, so the sparkline shows a
+        // real gap rather than a flat line the sensor never reported.
+        if cpuTemperatureIsFresh, let temperature = cpuTemperature {
+            cpuTemperatureHistory.append(temperature.average)
+        }
 
         // Disk capacity and the process table are comparatively costly.
         if isDetailVisible {
