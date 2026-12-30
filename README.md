@@ -79,7 +79,7 @@ in:
   touched to automatic mode before exiting: when you pick Automatic, when the
   app quits, when approval is cancelled, and on any error. It also watches the
   app's process ID, so it restores and exits even if iStatus is force-quit or
-  crashes.
+  crashes, and if its command file disappears.
 - **A temperature fail-safe outranks the preset.** If any sensor hits 90 °C the
   worker runs the fans at maximum no matter what is selected, and returns to
   your preset once things drop back under 85 °C. The dashboard says so while
@@ -126,7 +126,7 @@ set from the command line, which is handy when scripting a fresh install:
 | GPU load and memory | `IOAccelerator` performance statistics |
 | Battery | `AppleSmartBattery` IO registry entry |
 | Disk capacity and I/O | `URLResourceValues`, `IOBlockStorageDriver` statistics |
-| Network | `getifaddrs` counters, `SCDynamicStore` for the primary interface |
+| Network | 64-bit counters from the interface MIB, `SCDynamicStore` for the primary interface |
 | Processes | `ps` |
 
 Sensors are discovered once at launch by enumerating every SMC key, reading

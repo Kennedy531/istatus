@@ -85,19 +85,7 @@ final class SMC {
     /// Reads a key and decodes it according to the type the SMC reports.
     func read(_ key: String) -> Double? {
         lock.lock(); defer { lock.unlock() }
-        guard let keyInfo = info(for: key) else { return nil }
-
-        var input = KeyData(); var output = KeyData()
-        input.key = Self.fourCC(key)
-        input.keyInfo = keyInfo
-        input.data8 = Selector.readKey.rawValue
-        guard call(&input, &output) else { return nil }
-
-        var raw = [UInt8](repeating: 0, count: 32)
-        withUnsafeBytes(of: output.bytes) { buf in
-            for i in 0..<min(32, Int(keyInfo.dataSize)) { raw[i] = buf[i] }
-        }
-        return Self.decode(raw, type: Self.string(from: keyInfo.dataType))
+        return readLocked(key)
     }
 
     /// Writes a numeric SMC key using the type reported by the controller.
@@ -141,6 +129,7 @@ final class SMC {
         return keys
     }
 
+    /// `read` for callers that already hold the lock.
     private func readLocked(_ key: String) -> Double? {
         guard let keyInfo = info(for: key) else { return nil }
         var input = KeyData(); var output = KeyData()

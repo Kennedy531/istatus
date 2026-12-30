@@ -276,10 +276,21 @@ enum FanControlWorker {
 
         var activeFraction: Double?
         var lastApplied = Date.distantPast
+        var missedReads = 0
 
         while parentIsAlive(parentPID) {
-            let command = (try? String(contentsOf: commandURL, encoding: .utf8))?
-                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            // The app removes this file when it gives up on the worker. Without
+            // it nobody can ask for automatic control any more, so hand the fans
+            // back rather than hold them until the app quits. A few misses are
+            // tolerated in case one read fails.
+            guard let contents = try? String(contentsOf: commandURL, encoding: .utf8) else {
+                missedReads += 1
+                if missedReads >= 5 { return 0 }
+                usleep(200_000)
+                continue
+            }
+            missedReads = 0
+            let command = contents.trimmingCharacters(in: .whitespacesAndNewlines)
 
             if command == "quit" { return 0 }
             if command.hasPrefix("manual:"),
